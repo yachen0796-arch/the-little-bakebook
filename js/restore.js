@@ -1,7 +1,7 @@
 
 /* =====================================================
    THE LITTLE BAKEBOOK
-   Restore Backup - validation and preview
+   Restore Backup - validation and duplicate preview
 ===================================================== */
 
 (() => {
@@ -10,12 +10,20 @@
   const $ = (id) => document.getElementById(id);
 
   let selectedBackup = null;
+  let hasDuplicates = false;
 
   function clearPreview() {
     selectedBackup = null;
+    hasDuplicates = false;
+
     $("restore-preview-area").classList.add("hidden");
+    $("restore-duplicates").classList.add("hidden");
+    $("restore-duplicates-list").replaceChildren();
+
     $("restore-start").disabled = true;
     $("restore-confirm").checked = false;
+    $("restore-allow-duplicates").checked = false;
+
     $("restore-counts").textContent = "";
     $("restore-warnings").textContent = "";
     $("restore-warnings").classList.add("hidden");
@@ -23,13 +31,7 @@
 
   function showWarnings(messages) {
     const element = $("restore-warnings");
-
-    if (!messages.length) {
-      element.textContent = "No validation warnings found.";
-    } else {
-      element.textContent = messages.join("\n\n");
-    }
-
+    element.textContent = messages.join("\n\n");
     element.classList.remove("hidden");
   }
 
@@ -75,10 +77,51 @@
         );
       }
     }
+
+    const reviewedRecipeIds = new Set();
+
+    for (const review of backup.reviews) {
+      const id = String(review.recipe_id);
+
+      if (reviewedRecipeIds.has(id)) {
+        throw new Error(
+          "The backup contains more than one review for a recipe."
+        );
+      }
+
+      reviewedRecipeIds.add(id);
+    }
   }
 
   function normalise(value) {
     return String(value || "").trim().toLowerCase();
+  }
+
+  function recipeDescription(recipe) {
+    const category = recipe.category || "Other";
+    const date = recipe.baked_on || "No date recorded";
+
+    return `${recipe.name} — ${category} — ${date}`;
+  }
+
+  function displayDuplicates(duplicates) {
+    const area = $("restore-duplicates");
+    const list = $("restore-duplicates-list");
+
+    list.replaceChildren();
+
+    if (!duplicates.length) {
+      area.classList.add("hidden");
+      return;
+    }
+
+    for (const recipe of duplicates) {
+      const item = document.createElement("li");
+      item.textContent = recipeDescription(recipe);
+      list.appendChild(item);
+    }
+
+    area.classList.remove("hidden");
   }
 
   async function previewBackup() {
@@ -101,6 +144,10 @@
     button.textContent = "Checking backup...";
 
     try {
+      if (!window.JSZip) {
+        throw new Error("The ZIP library did not load.");
+      }
+
       const zip = await window.JSZip.loadAsync(file);
       const backupFile = zip.file("backup.json");
 
@@ -108,7 +155,9 @@
         throw new Error("The ZIP does not contain backup.json.");
       }
 
-      const backup = JSON.parse(await backupFile.async("string"));
+      const backup = JSON.parse(
+        await backupFile.async("string")
+      );
 
       validateBackup(backup, zip);
 
@@ -131,7 +180,8 @@
         (existingRecipes || []).some(existing =>
           normalise(existing.name) === normalise(recipe.name) &&
           normalise(existing.category) === normalise(recipe.category) &&
-          String(existing.baked_on || "") === String(recipe.baked_on || "")
+          String(existing.baked_on || "") ===
+            String(recipe.baked_on || "")
         )
       );
 
@@ -139,20 +189,22 @@
         Boolean(photo.backup_file && zip.file(photo.backup_file))
       );
 
-      const missingPhotos = backup.photos.length - availablePhotos.length;
+      const missingPhotos =
+        backup.photos.length - availablePhotos.length;
+
       const warnings = [];
 
       if (duplicates.length) {
         warnings.push(
           `${duplicates.length} possible duplicate recipe(s) found. ` +
-          "They will be listed for your review. No existing recipes will be overwritten."
+          "Review the list before continuing. Existing recipes will not be overwritten."
         );
       }
 
       if (missingPhotos) {
         warnings.push(
           `${missingPhotos} photo(s) have no image file in the ZIP. ` +
-          "Their photo records cannot be restored without the original image."
+          "Those photos cannot be restored."
         );
       }
 
@@ -163,10 +215,13 @@
       }
 
       if (!warnings.length) {
-        warnings.push("No possible duplicates or missing photo files were found.");
+        warnings.push(
+          "No possible duplicates or missing photo files were found."
+        );
       }
 
       selectedBackup = { zip, backup };
+      hasDuplicates = duplicates.length > 0;
 
       $("restore-counts").textContent =
         `Recipes: ${backup.recipes.length}\n` +
@@ -175,26 +230,48 @@
         `Photo files available: ${availablePhotos.length}\n` +
         `Possible duplicate recipes: ${duplicates.length}`;
 
+      displayDuplicates(duplicates);
       showWarnings(warnings);
+
       $("restore-preview-area").classList.remove("hidden");
+      updateConfirmation();
 
     } catch (error) {
       clearPreview();
-      showWarnings(["Could not read this backup: " + error.message]);
+      showWarnings([
+        "Could not read this backup: " +
+        (error.message || "Unknown error.")
+      ]);
     } finally {
       button.disabled = false;
-      button.textContent = "Preview backup";
+      button.textContent = "Check backup";
     }
   }
 
   function updateConfirmation() {
+    const generalConfirmed = $("restore-confirm").checked;
+    const duplicatesConfirmed =
+      $("restore-allow-duplicates").checked;
+
     $("restore-start").disabled =
-      !selectedBackup || !$("restore-confirm").checked;
+      !selectedBackup ||
+      !generalConfirmed ||
+      (hasDuplicates && !duplicatesConfirmed);
   }
 
   document.addEventListener("DOMContentLoaded", () => {
     $("restore-preview").addEventListener("click", previewBackup);
-    $("restore-confirm").addEventListener("change", updateConfirmation);
+
+    $("restore-confirm").addEventListener(
+      "change",
+      updateConfirmation
+    );
+
+    $("restore-allow-duplicates").addEventListener(
+      "change",
+      updateConfirmation
+    );
+
     $("restore-zip").addEventListener("change", clearPreview);
   });
 })();
