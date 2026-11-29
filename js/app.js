@@ -859,4 +859,11 @@ $("export-full-backup").addEventListener("click", async () => {
   }
 });
 
+window.BakebookRestore = {
+  getClient: () => supabaseClient,
+  getCurrentUser: () => currentUser,
+  getBucket: () => BUCKET,
+  refresh: () => loadAllData()
+};
+
 initialise();
