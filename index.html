@@ -178,6 +178,53 @@
           <ul id="full-backup-failures" class="backup-failures hidden" aria-live="polite"></ul>
           <p class="muted small">For large photo collections, keep this page open until the ZIP finishes preparing and downloads.</p>
         </div>
+        
+        <div class="backup-card">
+          <span class="stat-icon" aria-hidden="true">↥</span>
+          <h3>Restore a baking journal</h3>
+          <p>Import recipes, reviews and photos from a previous full ZIP backup.</p>
+
+          <label for="restore-zip">Choose your full ZIP backup</label>
+          <input
+            id="restore-zip"
+            type="file"
+            accept=".zip,application/zip"
+          >
+
+          <button
+            class="primary-button"
+            id="restore-preview"
+            type="button"
+          >
+            Check backup
+          </button>
+
+          <div id="restore-preview-area" class="hidden">
+            <h4>Backup contents</h4>
+            <p id="restore-counts"></p>
+            <p id="restore-warnings" class="muted small"></p>
+
+            <label>
+              <input id="restore-confirm" type="checkbox">
+              I understand this will add records without replacing existing ones.
+            </label>
+
+            <button
+              class="primary-button"
+              id="restore-start"
+              type="button"
+              disabled
+            >
+              Restore backup
+            </button>
+          </div>
+
+          <p id="restore-progress-text" class="muted small"
+             role="status" aria-live="polite"></p>
+          <progress id="restore-progress"
+                    class="hidden" max="100" value="0"></progress>
+        </div>
+        
       </section>
     </main>
   </div>
