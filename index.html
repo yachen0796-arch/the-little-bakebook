@@ -203,8 +203,19 @@
           <div id="restore-preview-area" class="hidden">
             <h4>Backup contents</h4>
             <p id="restore-counts"></p>
-            <p id="restore-warnings" class="muted small"></p>
 
+<div id="restore-duplicates" class="hidden">
+  <h4>Possible duplicate recipes</h4>
+  <p>Review these matches before deciding whether to continue.</p>
+  <ul id="restore-duplicates-list"></ul>
+
+  <label>
+    <input type="checkbox" id="restore-allow-duplicates">
+    I have reviewed the possible duplicates and want to continue.
+  </label>
+</div>
+
+<p id="restore-warnings" class="muted small"></p>
             <label>
               <input id="restore-confirm" type="checkbox">
               I understand this will add records without replacing existing ones.
