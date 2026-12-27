@@ -311,10 +311,54 @@ function renderDashboard() {
   $("stat-reviews").textContent = reviews.length;
 
   const recent = [...recipes]
-    .sort((a, b) => (b.baked_on || "").localeCompare(a.baked_on || ""))
+    .sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""))
     .slice(0, 3);
 
   renderRecipeCards($("recent-recipes"), recent);
+
+  const bakes = getBakes().slice(0, 5);
+  $("recent-bakes").innerHTML = bakes.map(({ recipe, date, rating }) => `
+    <article class="timeline-item">
+      <div class="timeline-date">${escapeHTML(formatDate(date))}</div>
+      <div>
+        <h3>${escapeHTML(recipe.name || "Untitled recipe")}</h3>
+        <p class="recipe-meta">${escapeHTML(recipe.category || "Other")}${rating ? " · ★ " + escapeHTML(rating) + "/5" : ""}</p>
+        <button class="text-button" data-open-recipe="${escapeHTML(recipe.id)}" type="button">View recipe →</button>
+      </div>
+    </article>
+  `).join("") || showEmpty("Your latest bakes will appear here.");
+}
+
+// The most recent date a recipe was made.
+function lastMade(recipe) {
+  return getBakes().find(bake => bake.recipe === recipe)?.date || "";
+}
+
+// Card thumbnails: one private, temporary link per photo, reused for 50 minutes.
+const thumbnails = new Map();
+
+async function loadThumbnails(container) {
+  const covers = Array.from(container.querySelectorAll("[data-cover]"));
+  const paths = [...new Set(covers.map(cover => cover.dataset.cover))]
+    .filter(path => !(thumbnails.get(path)?.expires > Date.now()));
+
+  if (paths.length) {
+    const { data, error } = await supabaseClient.storage.from(BUCKET).createSignedUrls(paths, 3600);
+    if (error) return; // The camera icon stays.
+    data.forEach((item, index) => {
+      if (item.signedUrl) thumbnails.set(paths[index], { url: item.signedUrl, expires: Date.now() + 3000000 });
+    });
+  }
+
+  covers.forEach(cover => {
+    const saved = thumbnails.get(cover.dataset.cover);
+    if (!saved) return;
+    const image = document.createElement("img");
+    image.src = saved.url;
+    image.alt = "";
+    image.loading = "lazy";
+    cover.replaceChildren(image);
+  });
 }
 
 // -----------------------------------------------------
@@ -335,12 +379,12 @@ function renderRecipeCards(container, list) {
 
     return `
       <article class="recipe-card">
-        <div class="recipe-cover" aria-hidden="true">${photoCount ? "📷" : "✿"}</div>
+        <div class="recipe-cover" aria-hidden="true"${photoCount ? ` data-cover="${escapeHTML(getRecipePhotos(recipe.id)[0].storage_path)}"` : ""}>${photoCount ? "📷" : "✿"}</div>
         <div class="recipe-card-content">
           <span class="category-tag">${category}</span>
           <h3>${name}</h3>
           <p class="recipe-meta">
-            ${formatDate(recipe.baked_on)} · ${escapeHTML(recipe.difficulty || "Easy")}
+            ${formatDate(lastMade(recipe))} · ${escapeHTML(recipe.difficulty || "Easy")}
           </p>
           <p class="recipe-meta">
             ${photoCount} photo${photoCount === 1 ? "" : "s"}
@@ -355,6 +399,8 @@ function renderRecipeCards(container, list) {
       </article>
     `;
   }).join("");
+
+  loadThumbnails(container);
 }
 
 function renderRecipes() {
@@ -367,11 +413,24 @@ function renderRecipes() {
     return matchesSearch && matchesCategory;
   });
 
+  const sort = $("recipe-sort").value;
+  const byName = (a, b) => (a.name || "").localeCompare(b.name || "");
+
+  filtered.sort((a, b) => {
+    if (sort === "name") return byName(a, b);
+    if (sort === "added") return (b.created_at || "").localeCompare(a.created_at || "");
+    const first = lastMade(a);
+    const second = lastMade(b);
+    if (!first || !second) return first ? -1 : second ? 1 : byName(a, b); // undated last
+    return sort === "made-old" ? first.localeCompare(second) : second.localeCompare(first);
+  });
+
   renderRecipeCards($("all-recipes"), filtered);
 }
 
 $("recipe-search").addEventListener("input", renderRecipes);
 $("category-filter").addEventListener("change", renderRecipes);
+$("recipe-sort").addEventListener("change", renderRecipes);
 
 // -----------------------------------------------------
 // Timeline
