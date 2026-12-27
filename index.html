@@ -114,12 +114,21 @@
         <div class="section-heading">
           <div>
             <p class="eyebrow">YOUR COLLECTION</p>
-            <h2>Recent bakes</h2>
+            <h2>Recently added</h2>
           </div>
           <button class="text-button" data-goto="recipes" type="button">View all →</button>
         </div>
 
         <div id="recent-recipes" class="recipe-grid"></div>
+
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">FROM YOUR KITCHEN</p>
+            <h2>Recently made</h2>
+          </div>
+          <button class="text-button" data-goto="timeline" type="button">View timeline →</button>
+        </div>
+        <div id="recent-bakes" class="timeline-list"></div>
       </section>
 
       <section id="recipes-page" class="page hidden">
@@ -142,6 +151,12 @@
             <option>Chinese noodle</option>
             <option>Savoury</option>
             <option>Other</option>
+          </select>
+          <select id="recipe-sort" aria-label="Sort recipes">
+            <option value="made-new">Made: newest first</option>
+            <option value="made-old">Made: oldest first</option>
+            <option value="added">Recently added</option>
+            <option value="name">Name: A to Z</option>
           </select>
         </div>
 
