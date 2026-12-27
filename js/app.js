@@ -25,6 +25,7 @@ let currentUser = null;
 let recipes = [];
 let reviews = [];
 let photos = [];
+let attempts = [];
 let currentRecipe = null;
 let isSigningUp = false;
 
@@ -190,6 +191,7 @@ async function initialise() {
       recipes = [];
       reviews = [];
       photos = [];
+      attempts = [];
       $("app").classList.add("hidden");
       $("auth-screen").classList.remove("hidden");
     }
@@ -206,22 +208,25 @@ async function loadAllData() {
   showMessage("Loading your baking journal...");
 
   try {
-    const [recipeResult, reviewResult, photoResult] = await Promise.all([
+    const [recipeResult, reviewResult, photoResult, attemptResult] = await Promise.all([
       supabaseClient
         .from("recipes")
         .select("*")
         .order("baked_on", { ascending: false, nullsFirst: false }),
       supabaseClient.from("reviews").select("*"),
-      supabaseClient.from("photos").select("*")
+      supabaseClient.from("photos").select("*"),
+      supabaseClient.from("recipe_attempts").select("*")
     ]);
 
     if (recipeResult.error) throw recipeResult.error;
     if (reviewResult.error) throw reviewResult.error;
     if (photoResult.error) throw photoResult.error;
+    if (attemptResult.error) throw attemptResult.error;
 
     recipes = recipeResult.data || [];
     reviews = reviewResult.data || [];
     photos = photoResult.data || [];
+    attempts = attemptResult.data || [];
 
     renderDashboard();
     renderRecipes();
@@ -269,6 +274,25 @@ document.querySelectorAll("[data-goto]").forEach(button => {
   button.addEventListener("click", () => showPage(button.dataset.goto));
 });
 
+function getBakes() {
+  const bakes = attempts
+    .filter(attempt => attempt.made_on)
+    .map(attempt => ({
+      date: attempt.made_on,
+      rating: attempt.rating,
+      recipe: recipes.find(recipe => recipe.id === attempt.recipe_id)
+    }))
+    .filter(bake => bake.recipe);
+
+  recipes.forEach(recipe => {
+    if (recipe.baked_on && !bakes.some(b => b.recipe === recipe && b.date === recipe.baked_on)) {
+      bakes.push({ date: recipe.baked_on, recipe });
+    }
+  });
+
+  return bakes.sort((a, b) => b.date.localeCompare(a.date));
+}
+
 // -----------------------------------------------------
 // Dashboard
 // -----------------------------------------------------
@@ -277,13 +301,13 @@ function renderDashboard() {
   $("stat-recipes").textContent = recipes.length;
 
   const now = new Date();
-  const monthCount = recipes.filter(recipe => {
-    if (!recipe.baked_on) return false;
-    const date = new Date(recipe.baked_on + "T00:00:00");
+  const monthCount = getBakes().filter(bake => {
+    const date = new Date(bake.date + "T00:00:00");
     return date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear();
   }).length;
 
   $("stat-month").textContent = monthCount;
+  $("stat-attempts").textContent = attempts.length;
   $("stat-reviews").textContent = reviews.length;
 
   const recent = [...recipes]
@@ -355,19 +379,22 @@ $("category-filter").addEventListener("change", renderRecipes);
 
 function renderTimeline() {
   const timeline = $("timeline-list");
-  const sorted = [...recipes].sort((a, b) => (b.baked_on || "").localeCompare(a.baked_on || ""));
+  const undated = recipes
+    .filter(recipe => !getBakes().some(bake => bake.recipe === recipe))
+    .map(recipe => ({ recipe }));
+  const entries = [...getBakes(), ...undated];
 
-  if (!sorted.length) {
+  if (!entries.length) {
     timeline.innerHTML = showEmpty("Your baking journey will appear here.");
     return;
   }
 
-  timeline.innerHTML = sorted.map(recipe => `
+  timeline.innerHTML = entries.map(({ recipe, date, rating }) => `
     <article class="timeline-item">
-      <div class="timeline-date">${escapeHTML(formatDate(recipe.baked_on))}</div>
+      <div class="timeline-date">${escapeHTML(formatDate(date))}</div>
       <div>
         <h3>${escapeHTML(recipe.name || "Untitled recipe")}</h3>
-        <p class="recipe-meta">${escapeHTML(recipe.category || "Other")} · ${escapeHTML(recipe.difficulty || "Easy")}</p>
+        <p class="recipe-meta">${escapeHTML(recipe.category || "Other")}${rating ? " · ★ " + escapeHTML(rating) + "/5" : ""}</p>
         <button class="text-button" data-open-recipe="${escapeHTML(recipe.id)}" type="button">View recipe →</button>
       </div>
     </article>
@@ -466,7 +493,7 @@ async function openRecipe(recipeId) {
   const review = getReview(recipeId);
   const recipePhotos = getRecipePhotos(recipeId);
 
-  const photoElements = await Promise.all(recipePhotos.map(async photo => {
+  const toHTML = async photo => {
     const { data, error } = await supabaseClient.storage
       .from(BUCKET)
       .createSignedUrl(photo.storage_path, 3600);
@@ -480,6 +507,25 @@ async function openRecipe(recipeId) {
         <img src="${escapeHTML(data.signedUrl)}" alt="${escapeHTML(photo.caption || recipe.name || "Baking photo")}">
         <button class="text-button" data-delete-photo="${escapeHTML(photo.id)}" type="button">Remove photo</button>
         <p class="recipe-meta">${escapeHTML(photo.caption || "")}</p>
+      </div>
+    `;
+  };
+
+  const photoElements = await Promise.all(recipePhotos.filter(photo => !photo.attempt_id).map(toHTML));
+
+  const recipeAttempts = attempts
+    .filter(attempt => attempt.recipe_id === recipe.id)
+    .sort((a, b) => (b.made_on || "").localeCompare(a.made_on || ""));
+
+  const attemptElements = await Promise.all(recipeAttempts.map(async attempt => {
+    const images = await Promise.all(recipePhotos.filter(photo => photo.attempt_id === attempt.id).map(toHTML));
+    return `
+      <div class="detail-section">
+        <p><strong>${escapeHTML(formatDate(attempt.made_on))}</strong> · ★ ${escapeHTML(attempt.rating)}/5</p>
+        <p class="detail-text">${escapeHTML(attempt.notes || "")}</p>
+        <div class="photo-grid">${images.join("")}</div>
+        <button class="text-button" data-edit-attempt="${escapeHTML(attempt.id)}" type="button">Edit</button>
+        <button class="text-button" data-delete-attempt="${escapeHTML(attempt.id)}" type="button">Delete</button>
       </div>
     `;
   }));
@@ -519,6 +565,30 @@ async function openRecipe(recipeId) {
     </div>
 
     <div class="review-box">
+      <h3>Times I've made this (${recipeAttempts.length} attempt${recipeAttempts.length === 1 ? "" : "s"})</h3>
+      ${attemptElements.join("") || "<p>No attempts recorded yet.</p>"}
+      <form id="attempt-form">
+        <h3 id="attempt-heading">Add an attempt</h3>
+        <input type="hidden" id="attempt-id">
+        <label for="attempt-date">Date made</label>
+        <input id="attempt-date" type="date" required>
+        <label for="attempt-rating">Rating</label>
+        <select id="attempt-rating">
+          <option value="5">★★★★★ - 5</option>
+          <option value="4">★★★★ - 4</option>
+          <option value="3">★★★ - 3</option>
+          <option value="2">★★ - 2</option>
+          <option value="1">★ - 1</option>
+        </select>
+        <label for="attempt-notes">What I changed and how it turned out</label>
+        <textarea id="attempt-notes" rows="4"></textarea>
+        <label for="attempt-photos">Photos from this attempt (optional)</label>
+        <input id="attempt-photos" type="file" accept="image/*" multiple>
+        <button class="primary-button" type="submit" id="save-attempt">Save attempt</button>
+      </form>
+    </div>
+
+    <div class="review-box">
       <h3>My review</h3>
       <p class="muted small">There is one editable review per recipe. Saving again updates it.</p>
       <form id="review-form">
@@ -553,6 +623,15 @@ async function openRecipe(recipeId) {
   $("delete-current-recipe").addEventListener("click", () => deleteRecipe(recipe));
   $("upload-photos").addEventListener("click", uploadPhotos);
   $("review-form").addEventListener("submit", saveReview);
+  $("attempt-form").addEventListener("submit", saveAttempt);
+  $("attempt-date").value = new Date().toLocaleDateString("en-CA");
+
+  document.querySelectorAll("[data-edit-attempt]").forEach(button => {
+    button.addEventListener("click", () => editAttempt(button.dataset.editAttempt));
+  });
+  document.querySelectorAll("[data-delete-attempt]").forEach(button => {
+    button.addEventListener("click", () => deleteAttempt(button.dataset.deleteAttempt));
+  });
 
   document.querySelectorAll("[data-delete-photo]").forEach(button => {
     button.addEventListener("click", () => deletePhoto(button.dataset.deletePhoto));
@@ -608,56 +687,59 @@ async function saveReview(event) {
 // Photo uploads
 // -----------------------------------------------------
 
+function checkImages(files) {
+  if (files.some(file => !file.type.startsWith("image/"))) return "Please select image files only.";
+  if (files.some(file => file.size > 10 * 1024 * 1024)) return "Each image must be smaller than 10 MB.";
+  return "";
+}
+
+async function addPhotos(files, recipeId, caption, attemptId = null) {
+  for (const file of files) {
+    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+    const uniqueName = `${Date.now()}-${crypto.randomUUID()}-${safeName}`;
+    const storagePath = `${currentUser.id}/${recipeId}/${uniqueName}`;
+
+    const { error: uploadError } = await supabaseClient.storage
+      .from(BUCKET)
+      .upload(storagePath, file, { contentType: file.type, upsert: false });
+
+    if (uploadError) throw uploadError;
+
+    const { error: insertError } = await supabaseClient
+      .from("photos")
+      .insert({
+        recipe_id: recipeId,
+        attempt_id: attemptId,
+        user_id: currentUser.id,
+        storage_path: storagePath,
+        caption
+      });
+
+    if (insertError) {
+      await supabaseClient.storage.from(BUCKET).remove([storagePath]);
+      throw insertError;
+    }
+  }
+}
+
 async function uploadPhotos() {
   if (!currentRecipe || !currentUser) return;
 
   const files = Array.from($("photo-upload").files || []);
   const caption = $("photo-caption").value.trim();
   const button = $("upload-photos");
+  const problem = files.length ? checkImages(files) : "Please select at least one photo.";
 
-  if (!files.length) {
-    showMessage("Please select at least one photo.", "error");
-    return;
-  }
-  if (files.some(file => !file.type.startsWith("image/"))) {
-    showMessage("Please select image files only.", "error");
-    return;
-  }
-  if (files.some(file => file.size > 10 * 1024 * 1024)) {
-    showMessage("Each image must be smaller than 10 MB.", "error");
+  if (problem) {
+    showMessage(problem, "error");
     return;
   }
 
   setButtonLoading(button, true, "Uploading...");
 
   try {
-    for (const file of files) {
-      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-      const uniqueName = `${Date.now()}-${crypto.randomUUID()}-${safeName}`;
-      const storagePath = `${currentUser.id}/${currentRecipe.id}/${uniqueName}`;
-
-      const { error: uploadError } = await supabaseClient.storage
-        .from(BUCKET)
-        .upload(storagePath, file, { contentType: file.type, upsert: false });
-
-      if (uploadError) throw uploadError;
-
-      const { error: insertError } = await supabaseClient
-        .from("photos")
-        .insert({
-          recipe_id: currentRecipe.id,
-          user_id: currentUser.id,
-          storage_path: storagePath,
-          caption
-        });
-
-      if (insertError) {
-        await supabaseClient.storage.from(BUCKET).remove([storagePath]);
-        throw insertError;
-      }
-    }
-
     const recipeId = currentRecipe.id;
+    await addPhotos(files, recipeId, caption);
     await loadAllData();
     await openRecipe(recipeId);
     showMessage("Photos uploaded successfully!", "success");
@@ -665,6 +747,97 @@ async function uploadPhotos() {
     showMessage("Photo upload failed: " + error.message, "error");
   } finally {
     setButtonLoading(button, false);
+  }
+}
+
+// -----------------------------------------------------
+// Attempts (repeat bakes)
+// -----------------------------------------------------
+
+async function saveAttempt(event) {
+  event.preventDefault();
+  if (!currentRecipe || !currentUser) return;
+
+  const recipeId = currentRecipe.id;
+  const id = $("attempt-id").value;
+  const files = Array.from($("attempt-photos").files || []);
+  const problem = checkImages(files);
+
+  if (problem) {
+    alert(problem);
+    return;
+  }
+
+  const data = {
+    made_on: $("attempt-date").value || null,
+    rating: Number($("attempt-rating").value),
+    notes: $("attempt-notes").value.trim()
+  };
+  const button = $("save-attempt");
+  setButtonLoading(button, true);
+
+  try {
+    const table = supabaseClient.from("recipe_attempts");
+    const query = id
+      ? table.update(data).eq("id", id)
+      : table.insert({ ...data, recipe_id: recipeId, user_id: currentUser.id });
+    const { data: saved, error } = await query.select().single();
+    if (error) throw error;
+
+    // The attempt is now saved. A photo problem must not lead to saving it twice.
+    let photoError = "";
+    try {
+      await addPhotos(files, recipeId, "", saved.id);
+    } catch (uploadProblem) {
+      photoError = uploadProblem.message;
+    }
+
+    await loadAllData();
+    await openRecipe(recipeId);
+    if (photoError) {
+      alert("Your attempt was saved, but some photos failed: " + photoError + ". Press Edit on the attempt to add them again.");
+    } else {
+      showMessage("Attempt saved!", "success");
+      alert("Attempt saved!");
+    }
+  } catch (error) {
+    alert("Could not save attempt: " + error.message);
+  } finally {
+    setButtonLoading(button, false);
+  }
+}
+
+function editAttempt(attemptId) {
+  const attempt = attempts.find(item => item.id === attemptId);
+  if (!attempt) return;
+
+  $("attempt-id").value = attempt.id;
+  $("attempt-date").value = attempt.made_on || "";
+  $("attempt-rating").value = String(attempt.rating);
+  $("attempt-notes").value = attempt.notes || "";
+  $("attempt-heading").textContent = "Edit attempt";
+  $("attempt-form").scrollIntoView?.();
+}
+
+async function deleteAttempt(attemptId) {
+  if (!confirm("Delete this attempt and its photos? This cannot be undone.")) return;
+
+  try {
+    const recipeId = currentRecipe.id;
+    const paths = photos.filter(photo => photo.attempt_id === attemptId).map(photo => photo.storage_path);
+
+    // Delete the record first (its photo rows go with it), then the files.
+    const { error } = await supabaseClient.from("recipe_attempts").delete().eq("id", attemptId);
+    if (error) throw error;
+
+    let fileError = null;
+    if (paths.length) ({ error: fileError } = await supabaseClient.storage.from(BUCKET).remove(paths));
+
+    await loadAllData();
+    await openRecipe(recipeId);
+    showMessage(fileError ? "Attempt deleted, but some photo files remain in storage." : "Attempt deleted.", fileError ? "error" : "success");
+  } catch (error) {
+    alert("Could not delete attempt: " + error.message);
   }
 }
 
@@ -698,7 +871,7 @@ async function deletePhoto(photoId) {
 }
 
 async function deleteRecipe(recipe) {
-  if (!confirm(`Delete “${recipe.name}” and its reviews and photos? This cannot be undone.`)) return;
+  if (!confirm(`Delete “${recipe.name}” and its attempts, reviews and photos? This cannot be undone.`)) return;
 
   try {
     const recipePhotos = getRecipePhotos(recipe.id);
@@ -736,6 +909,29 @@ async function deleteRecipe(recipe) {
 // Export personal JSON and full ZIP backups (read-only)
 // -----------------------------------------------------
 
+// Reads every row fresh from Supabase, in pages, so a backup is never
+// built from old or cut-off data. Any error stops the backup.
+async function fetchAllRows(table) {
+  const rows = [];
+  for (;;) {
+    const { data, error } = await supabaseClient
+      .from(table)
+      .select("*")
+      .order("id")
+      .range(rows.length, rows.length + 999);
+    if (error) throw new Error(`Could not read ${table}: ${error.message}`);
+    if (!data?.length) return rows;
+    rows.push(...data);
+  }
+}
+
+async function fetchBackupData() {
+  const [recipes, reviews, photos, recipe_attempts] = await Promise.all(
+    ["recipes", "reviews", "photos", "recipe_attempts"].map(fetchAllRows)
+  );
+  return { recipes, reviews, photos, recipe_attempts };
+}
+
 function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -749,15 +945,23 @@ function downloadBlob(blob, filename) {
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-$("export-backup").addEventListener("click", () => {
-  const backup = {
-    exported_at: new Date().toISOString(),
-    recipes,
-    reviews,
-    photos
-  };
-  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
-  downloadBlob(blob, `little-bakebook-backup-${new Date().toISOString().slice(0, 10)}.json`);
+$("export-backup").addEventListener("click", async () => {
+  const button = $("export-backup");
+  setButtonLoading(button, true, "Preparing...");
+
+  try {
+    const backup = {
+      exported_at: new Date().toISOString(),
+      ...(await fetchBackupData())
+    };
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
+    downloadBlob(blob, `little-bakebook-backup-${new Date().toISOString().slice(0, 10)}.json`);
+    showMessage("JSON backup downloaded.", "success");
+  } catch (error) {
+    showMessage("Could not create backup: " + error.message, "error");
+  } finally {
+    setButtonLoading(button, false);
+  }
 });
 
 function setFullBackupProgress(message, value, total) {
@@ -798,6 +1002,8 @@ $("export-full-backup").addEventListener("click", async () => {
     const zip = new window.JSZip();
     const failures = [];
     const photoRecords = [];
+    setFullBackupProgress("Reading your records…", 0, 1);
+    const { recipes, reviews, photos, recipe_attempts } = await fetchBackupData();
 
     for (let index = 0; index < photos.length; index += 1) {
       const photo = photos[index];
@@ -828,6 +1034,7 @@ $("export-full-backup").addEventListener("click", async () => {
       recipes,
       reviews,
       photos: photoRecords,
+      recipe_attempts,
       photo_download_failures: failures
     };
     zip.file("backup.json", JSON.stringify(backup, null, 2));
@@ -848,7 +1055,7 @@ $("export-full-backup").addEventListener("click", async () => {
       $("full-backup-progress-text").textContent = `ZIP downloaded with ${failures.length} photo download failure${failures.length === 1 ? "" : "s"}. See the list below; failures are also recorded in backup.json.`;
       showMessage("Full backup downloaded, but some photos could not be included.", "error");
     } else {
-      $("full-backup-progress-text").textContent = `Full backup downloaded successfully (${photos.length} photo${photos.length === 1 ? "" : "s"}).`;
+      $("full-backup-progress-text").textContent = `Full backup downloaded successfully (recipes: ${recipes.length}, reviews: ${reviews.length}, photos: ${photos.length}, attempts: ${recipe_attempts.length}).`;
       showMessage("Full backup downloaded successfully.", "success");
     }
   } catch (error) {
