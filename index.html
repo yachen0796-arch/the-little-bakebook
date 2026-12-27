@@ -16,6 +16,7 @@
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <script src="js/config.js" defer></script>
   <script src="js/app.js" defer></script>
+  <script src="js/restore.js" defer></script>
 </head>
 
 <body>
@@ -99,6 +100,11 @@
             <strong id="stat-month">0</strong>
           </article>
           <article class="stat-card">
+            <span class="stat-icon" aria-hidden="true">↻</span>
+            <p>Total attempts</p>
+            <strong id="stat-attempts">0</strong>
+          </article>
+          <article class="stat-card">
             <span class="stat-icon" aria-hidden="true">☆</span>
             <p>Reviews written</p>
             <strong id="stat-reviews">0</strong>
@@ -177,6 +183,30 @@
           <progress id="full-backup-progress" class="hidden" max="100" value="0" aria-label="Full backup progress"></progress>
           <ul id="full-backup-failures" class="backup-failures hidden" aria-live="polite"></ul>
           <p class="muted small">For large photo collections, keep this page open until the ZIP finishes preparing and downloads.</p>
+        </div>
+
+        <div class="backup-card">
+          <span class="stat-icon" aria-hidden="true">↥</span>
+          <h3>Restore a backup</h3>
+          <p>Add recipes, reviews, attempts and photos from a full ZIP backup. Nothing is replaced or deleted.</p>
+          <label for="restore-zip">Choose your full ZIP backup</label>
+          <input id="restore-zip" type="file" accept=".zip,application/zip">
+          <button class="primary-button" id="restore-preview" type="button">Check backup</button>
+
+          <div id="restore-preview-area" class="hidden">
+            <p id="restore-counts" class="detail-text"></p>
+            <div id="restore-duplicates" class="hidden">
+              <h4>Possible duplicates</h4>
+              <p>These are skipped unless you tick them to add a second copy.</p>
+              <ul id="restore-duplicates-list"></ul>
+            </div>
+            <label><input id="restore-confirm" type="checkbox"> I want to add these records.</label>
+            <button class="primary-button" id="restore-start" type="button" disabled>Restore backup</button>
+          </div>
+
+          <p id="restore-progress-text" class="muted small" role="status" aria-live="polite"></p>
+          <progress id="restore-progress" class="hidden" max="100" value="0" aria-label="Restore progress"></progress>
+          <ul id="restore-report" class="backup-failures"></ul>
         </div>
       </section>
     </main>
