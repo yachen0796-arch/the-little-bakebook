@@ -845,63 +845,63 @@ async function deleteAttempt(attemptId) {
 // Delete photo or recipe
 // -----------------------------------------------------
 
+// Deleting always removes the database record first and the image file
+// second, so a lost connection cannot leave a record without its picture.
+async function removeFiles(paths) {
+  if (!paths.length) return true;
+  try {
+    const { error } = await supabaseClient.storage.from(BUCKET).remove(paths);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
 async function deletePhoto(photoId) {
   const photo = photos.find(item => String(item.id) === String(photoId));
-  if (!photo || !confirm("Remove this photo?")) return;
+  if (!photo || !confirm("Remove this photo? This cannot be undone.")) return;
 
   try {
-    const { error: storageError } = await supabaseClient.storage
-      .from(BUCKET)
-      .remove([photo.storage_path]);
-    if (storageError) throw storageError;
-
-    const { error: rowError } = await supabaseClient
-      .from("photos")
-      .delete()
-      .eq("id", photo.id);
-    if (rowError) throw rowError;
-
     const recipeId = currentRecipe.id;
+    const { error } = await supabaseClient.from("photos").delete().eq("id", photo.id);
+    if (error) throw error;
+
+    const cleaned = await removeFiles([photo.storage_path]);
     await loadAllData();
     await openRecipe(recipeId);
-    showMessage("Photo removed.", "success");
+    showMessage(cleaned ? "Photo removed." : "Photo removed, but its file remains in storage.", cleaned ? "success" : "error");
   } catch (error) {
-    showMessage("Could not remove photo: " + error.message, "error");
+    alert("Could not remove photo: " + error.message);
   }
 }
 
 async function deleteRecipe(recipe) {
-  if (!confirm(`Delete “${recipe.name}” and its attempts, reviews and photos? This cannot be undone.`)) return;
+  const answer = prompt(`This permanently deletes “${recipe.name}” with its attempts, review and photos.\n\nType DELETE to confirm.`);
+  if (answer === null) return;
+  if (answer.trim().toUpperCase() !== "DELETE") {
+    alert("Nothing was deleted.");
+    return;
+  }
 
   try {
-    const recipePhotos = getRecipePhotos(recipe.id);
-    const storagePaths = recipePhotos.map(photo => photo.storage_path).filter(Boolean);
+    // Ask the database, so photos added on another device are included.
+    const { data, error: readError } = await supabaseClient
+      .from("photos")
+      .select("storage_path")
+      .eq("recipe_id", recipe.id);
+    if (readError) throw readError;
 
-    if (storagePaths.length) {
-      const { error } = await supabaseClient.storage.from(BUCKET).remove(storagePaths);
-      if (error) throw error;
-    }
-
-    if (recipePhotos.length) {
-      const { error } = await supabaseClient.from("photos").delete().eq("recipe_id", recipe.id);
-      if (error) throw error;
-    }
-
-    const recipeReview = getReview(recipe.id);
-    if (recipeReview) {
-      const { error } = await supabaseClient.from("reviews").delete().eq("recipe_id", recipe.id);
-      if (error) throw error;
-    }
-
+    // One step: the database also removes this recipe's attempts, review and photo records.
     const { error } = await supabaseClient.from("recipes").delete().eq("id", recipe.id);
     if (error) throw error;
 
+    const cleaned = await removeFiles(data.map(photo => photo.storage_path).filter(Boolean));
     $("detail-modal").classList.add("hidden");
     currentRecipe = null;
     await loadAllData();
-    showMessage("Recipe deleted.", "success");
+    showMessage(cleaned ? "Recipe deleted." : "Recipe deleted, but some photo files remain in storage.", cleaned ? "success" : "error");
   } catch (error) {
-    showMessage("Could not delete recipe: " + error.message, "error");
+    alert("Could not delete recipe: " + error.message);
   }
 }
 
