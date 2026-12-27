@@ -307,6 +307,7 @@ function renderDashboard() {
   }).length;
 
   $("stat-month").textContent = monthCount;
+  $("stat-attempts").textContent = attempts.length;
   $("stat-reviews").textContent = reviews.length;
 
   const recent = [...recipes]
@@ -564,7 +565,7 @@ async function openRecipe(recipeId) {
     </div>
 
     <div class="review-box">
-      <h3>Times I've made this</h3>
+      <h3>Times I've made this (${recipeAttempts.length} attempt${recipeAttempts.length === 1 ? "" : "s"})</h3>
       ${attemptElements.join("") || "<p>No attempts recorded yet.</p>"}
       <form id="attempt-form">
         <h3 id="attempt-heading">Add an attempt</h3>
