@@ -761,6 +761,14 @@ textarea::placeholder {
   }
 
   .sidebar-bottom {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 6px;
+    padding: 0;
+    border: 0;
+  }
+
+  .sidebar-bottom p {
     display: none;
   }
 
