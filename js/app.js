@@ -736,6 +736,29 @@ async function deleteRecipe(recipe) {
 // Export personal JSON and full ZIP backups (read-only)
 // -----------------------------------------------------
 
+// Reads every row fresh from Supabase, in pages, so a backup is never
+// built from old or cut-off data. Any error stops the backup.
+async function fetchAllRows(table) {
+  const rows = [];
+  for (;;) {
+    const { data, error } = await supabaseClient
+      .from(table)
+      .select("*")
+      .order("id")
+      .range(rows.length, rows.length + 999);
+    if (error) throw new Error(`Could not read ${table}: ${error.message}`);
+    if (!data?.length) return rows;
+    rows.push(...data);
+  }
+}
+
+async function fetchBackupData() {
+  const [recipes, reviews, photos, recipe_attempts] = await Promise.all(
+    ["recipes", "reviews", "photos", "recipe_attempts"].map(fetchAllRows)
+  );
+  return { recipes, reviews, photos, recipe_attempts };
+}
+
 function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -749,15 +772,23 @@ function downloadBlob(blob, filename) {
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-$("export-backup").addEventListener("click", () => {
-  const backup = {
-    exported_at: new Date().toISOString(),
-    recipes,
-    reviews,
-    photos
-  };
-  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
-  downloadBlob(blob, `little-bakebook-backup-${new Date().toISOString().slice(0, 10)}.json`);
+$("export-backup").addEventListener("click", async () => {
+  const button = $("export-backup");
+  setButtonLoading(button, true, "Preparing...");
+
+  try {
+    const backup = {
+      exported_at: new Date().toISOString(),
+      ...(await fetchBackupData())
+    };
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
+    downloadBlob(blob, `little-bakebook-backup-${new Date().toISOString().slice(0, 10)}.json`);
+    showMessage("JSON backup downloaded.", "success");
+  } catch (error) {
+    showMessage("Could not create backup: " + error.message, "error");
+  } finally {
+    setButtonLoading(button, false);
+  }
 });
 
 function setFullBackupProgress(message, value, total) {
@@ -798,6 +829,8 @@ $("export-full-backup").addEventListener("click", async () => {
     const zip = new window.JSZip();
     const failures = [];
     const photoRecords = [];
+    setFullBackupProgress("Reading your records…", 0, 1);
+    const { recipes, reviews, photos, recipe_attempts } = await fetchBackupData();
 
     for (let index = 0; index < photos.length; index += 1) {
       const photo = photos[index];
@@ -828,6 +861,7 @@ $("export-full-backup").addEventListener("click", async () => {
       recipes,
       reviews,
       photos: photoRecords,
+      recipe_attempts,
       photo_download_failures: failures
     };
     zip.file("backup.json", JSON.stringify(backup, null, 2));
@@ -848,7 +882,7 @@ $("export-full-backup").addEventListener("click", async () => {
       $("full-backup-progress-text").textContent = `ZIP downloaded with ${failures.length} photo download failure${failures.length === 1 ? "" : "s"}. See the list below; failures are also recorded in backup.json.`;
       showMessage("Full backup downloaded, but some photos could not be included.", "error");
     } else {
-      $("full-backup-progress-text").textContent = `Full backup downloaded successfully (${photos.length} photo${photos.length === 1 ? "" : "s"}).`;
+      $("full-backup-progress-text").textContent = `Full backup downloaded successfully (recipes: ${recipes.length}, reviews: ${reviews.length}, photos: ${photos.length}, attempts: ${recipe_attempts.length}).`;
       showMessage("Full backup downloaded successfully.", "success");
     }
   } catch (error) {
