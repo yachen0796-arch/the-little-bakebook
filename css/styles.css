@@ -408,7 +408,7 @@ textarea::placeholder {
 
 .toolbar {
   display: grid;
-  grid-template-columns: 1fr 220px;
+  grid-template-columns: 1fr 200px 200px;
   gap: 12px;
   margin-bottom: 24px;
 }
