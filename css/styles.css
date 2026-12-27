@@ -356,7 +356,7 @@ textarea::placeholder {
 
 .stats-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 18px;
   margin: 25px 0 42px;
 }
@@ -851,4 +851,9 @@ textarea::placeholder {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
   }
+}
+
+input[type="checkbox"] {
+  width: auto;
+  margin-right: 8px;
 }
